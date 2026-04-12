@@ -315,8 +315,9 @@ export function checkExistingMemories(
   const index = preloadedIndex ?? loadIndex();
   return index.filter(
     (e) =>
-      e.project === projectName ||
-      e.title.toLowerCase().includes(projectName.toLowerCase()),
+      !e.isCore && // Exclude core memories — pipelines must not modify them
+      (e.project === projectName ||
+      e.title.toLowerCase().includes(projectName.toLowerCase())),
   );
 }
 
@@ -514,7 +515,10 @@ After creating the Project Overview, look for insights that **cannot be derived 
 - **Cross-service boundaries** — integration contracts, what happens if a dependency is down
 - **Organizational constraints** — compliance requirements, security boundaries
 
-For each insight, create a separate entry (scope: project, tags relevant to the topic).
+For each insight, create a separate entry with the appropriate scope:
+- **scope=project**: Implementation details specific to THIS repo (gotchas, API specifics)
+- **scope=org**: Cross-cutting knowledge (architecture decisions, team conventions, multi-repo patterns)
+Use \`--org\` when creating org-scoped entries.
 
 **Do NOT create insight entries for:**
 - Code structure or architecture (that's in the Project Overview)
@@ -807,7 +811,10 @@ ${isFirstScan ? "After creating the Project Overview, l" : "L"}ook for insights 
 - **Cross-service boundaries** — integration contracts, what happens if a dependency is down
 - **Organizational constraints** — compliance requirements, security boundaries
 
-For each insight, create a separate entry (scope: project, tags relevant to the topic).
+For each insight, create a separate entry with the appropriate scope:
+- **scope=project**: Implementation details specific to THIS repo (gotchas, API specifics)
+- **scope=org**: Cross-cutting knowledge (architecture decisions, team conventions, multi-repo patterns)
+Use \`--org\` when creating org-scoped entries.
 
 **Do NOT create insight entries for:**
 - Code structure or architecture (that's in the Project Overview)
@@ -945,6 +952,7 @@ Read each entry with \`ctx-hive show <id>\` before deciding its fate.
 - It is perfectly fine to make **0 changes** if all entries are current and valid
 - When in doubt, leave an entry alone — false positives are worse than stale entries
 - For all new entries created via update/merge, include --project "${meta.name}"
+- **NEVER delete or modify core memories** (entries marked with is_core=true). These are user-curated and protected.
 
 ${ctxMutateInstructions(meta)}
 

@@ -13,7 +13,7 @@ import type {
   BranchWatch,
   PipelineExecution,
   PipelineStats,
-  MultiSearchResponse,
+  SearchResponse,
   VectorSearchSettings,
   BackfillStatus,
   SearchAnalytics,
@@ -139,7 +139,7 @@ export function searchEntries(params: {
   project?: string;
   tags?: string;
   limit?: number;
-}): Promise<MultiSearchResponse> {
+}): Promise<SearchResponse> {
   const sp = new URLSearchParams();
   sp.set("q", params.q);
   sp.set("source", "api");

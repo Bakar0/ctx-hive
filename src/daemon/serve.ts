@@ -18,7 +18,7 @@ import { getHandler } from "./handlers.ts";
 import { handleApiRequest } from "./api.ts";
 import { wsHandlers, startMetricsBroadcast, stopMetricsBroadcast, broadcastJobEvent } from "./ws.ts";
 import { loadTrackedRepos, findTrackedRepoFor } from "../repo/tracking.ts";
-import { recomputeAllScores } from "../ctx/signals.ts";
+import { pruneOldEvaluations } from "../ctx/signals.ts";
 import { pollAllRepos, ensureBranchWatches } from "./branch-watcher.ts";
 import dashboardHtmlContent from "../../dashboard/dist/index.html" with { type: "text" };
 
@@ -398,11 +398,11 @@ export async function serve(args: string[]): Promise<void> {
     log("error", `orphan recovery failed: ${errorMessage(err)}`);
   }
 
-  // Recompute signal scores and prune stale data
+  // Prune stale evaluation data
   try {
-    recomputeAllScores();
+    pruneOldEvaluations();
   } catch (err) {
-    log("error", `score recomputation failed: ${errorMessage(err)}`);
+    log("error", `evaluation pruning failed: ${errorMessage(err)}`);
   }
 
   // Drain any pending jobs that accumulated while daemon was down

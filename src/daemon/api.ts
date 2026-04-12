@@ -32,10 +32,10 @@ import {
   updateLastScanned,
   getRepoId,
 } from "../repo/tracking.ts";
-import { loadSignals } from "../ctx/signals.ts";
-import { searchMulti, type SearchFilters } from "../ctx/search.ts";
+import { getSignalsForEntries } from "../ctx/signals.ts";
+import { search, type SearchFilters } from "../ctx/search.ts";
 import { loadSearchHistory, getSearchStats, getSearchAnalytics, type SearchSource } from "../ctx/search-history.ts";
-import { setSetting, getVectorSearchConfig } from "../ctx/settings.ts";
+import { setSetting, getEmbeddingConfig } from "../ctx/settings.ts";
 import { validateApiKey } from "../ctx/embeddings.ts";
 import { countEmbeddings } from "../ctx/vector-search.ts";
 import { backfillEmbeddings, getBackfillState } from "../ctx/backfill-embeddings.ts";
@@ -291,7 +291,7 @@ export function getSessionSummaries(opts?: {
   limit?: number;
 }): SessionSummary[] {
   const records = loadSearchHistory();
-  const signals = loadSignals();
+  const db = getDb();
 
   // Group inject records by sessionId
   const sessionMap = new Map<string, {
@@ -331,7 +331,21 @@ export function getSessionSummaries(opts?: {
     }
   }
 
-  // Build summaries with evaluation data from signals
+  // Batch-load all evaluations for all session IDs at once
+  const sessionIds = [...sessionMap.keys()];
+  const evalMap = new Map<string, { rating: number; reason: string | null }>();
+  if (sessionIds.length > 0) {
+    const ph = sessionIds.map(() => "?").join(",");
+    interface EvalRow { entry_id: string; session_id: string; rating: number; reason: string | null }
+    const rows = db.prepare<EvalRow, string[]>(
+      `SELECT entry_id, session_id, rating, reason FROM signal_evaluations WHERE session_id IN (${ph})`,
+    ).all(...sessionIds);
+    for (const r of rows) {
+      evalMap.set(`${r.entry_id}:${r.session_id}`, { rating: r.rating, reason: r.reason });
+    }
+  }
+
+  // Build summaries
   const summaries: SessionSummary[] = [];
 
   for (const [sessionId, session] of sessionMap) {
@@ -339,16 +353,16 @@ export function getSessionSummaries(opts?: {
     let allEvaluated = true;
 
     for (const entry of session.entries.values()) {
-      const entrySignals = signals.entries[entry.id];
-      const evaluation = entrySignals?.evaluations.find((ev) => ev.sessionId === sessionId);
-      if (evaluation === undefined) allEvaluated = false;
+      const evalRow = evalMap.get(`${entry.id}:${sessionId}`);
+      if (evalRow === undefined) allEvaluated = false;
 
+      const rating = evalRow?.rating;
       servedEntries.push({
         id: entry.id,
         title: entry.title,
         maxScore: entry.maxScore,
-        rating: evaluation?.rating,
-        reason: evaluation?.reason,
+        rating: rating === -1 || rating === 0 || rating === 1 || rating === 2 ? rating : undefined,
+        reason: evalRow?.reason ?? undefined,
       });
     }
 
@@ -501,30 +515,33 @@ export async function handleApiRequest(req: Request, url: URL): Promise<Response
     return json(projects);
   }
 
-  // GET /api/signals
+  // GET /api/signals — returns full signal data (evaluations + scores) for all entries
   if (path === "/api/signals" && req.method === "GET") {
-    return json(loadSignals());
+    const entryIds = loadIndex().map((e) => e.id);
+    const entries = getSignalsForEntries(entryIds);
+    return json({ entries, updatedAt: new Date().toISOString(), version: 1 });
   }
 
   // ── Search endpoints ──────────────────────────────────────────────────
 
-  // GET /api/search?q=...&scope=...&project=...&tags=...&limit=...
+  // GET /api/search?q=...&scope=...&project=...&org=...&tags=...&limit=...
   if (path === "/api/search" && req.method === "GET") {
     const q = url.searchParams.get("q") ?? "";
     if (q === "") return json({ error: "q parameter required" }, 400);
     const scope = url.searchParams.get("scope") ?? undefined;
     const project = url.searchParams.get("project") ?? undefined;
+    const org = url.searchParams.get("org") ?? undefined;
     const tagsParam = url.searchParams.get("tags");
     const tags = tagsParam !== null && tagsParam !== "" ? tagsParam.split(",").filter(Boolean) : undefined;
     const limit = parseInt(url.searchParams.get("limit") ?? "5", 10);
     const validScope = scope !== undefined && isScope(scope) ? scope : undefined;
-    const filters: SearchFilters = { scope: validScope, tags, project };
+    const filters: SearchFilters = { scope: validScope, tags, project, org };
     const rawSource = url.searchParams.get("source");
     const source: SearchSource = rawSource === "inject" ? "inject" : rawSource === "cli" ? "cli" : "api";
     const sessionId = url.searchParams.get("sessionId") ?? undefined;
 
-    const result = await searchMulti(q, filters, limit, { source, sessionId, project });
-    return json({ query: q, ...result });
+    const results = await search(q, filters, limit, { source, sessionId, project, org });
+    return json({ query: q, results });
   }
 
   // GET /api/search-history?since=<ISO>&limit=<n>
@@ -546,16 +563,14 @@ export async function handleApiRequest(req: Request, url: URL): Promise<Response
     return json(getSearchAnalytics());
   }
 
-  // ── Vector search settings endpoints ────────────────────────────────
+  // ── Embedding settings endpoints ─────────────────────────────────────
 
-  // GET /api/settings/vector-search
-  if (path === "/api/settings/vector-search" && req.method === "GET") {
-    const config = getVectorSearchConfig();
-    const db = getDb();
-    const totalCount = db.prepare<{ cnt: number }, []>("SELECT COUNT(*) as cnt FROM entries WHERE deleted_at IS NULL").get()!.cnt;
+  // GET /api/settings/embeddings
+  if (path === "/api/settings/embeddings" && req.method === "GET") {
+    const config = getEmbeddingConfig();
+    const totalCount = getDb().prepare<{ cnt: number }, []>("SELECT COUNT(*) as cnt FROM entries WHERE deleted_at IS NULL").get()!.cnt;
     const embeddedCount = countEmbeddings();
     return json({
-      enabled: config.enabled,
       model: config.model,
       hasApiKey: config.apiKey !== null,
       embeddedCount,
@@ -564,17 +579,16 @@ export async function handleApiRequest(req: Request, url: URL): Promise<Response
     });
   }
 
-  // POST /api/settings/vector-search
-  if (path === "/api/settings/vector-search" && req.method === "POST") {
+  // POST /api/settings/embeddings
+  if (path === "/api/settings/embeddings" && req.method === "POST") {
     try {
       const body = z.object({
-        enabled: z.boolean().optional(),
         apiKey: z.string().optional(),
         model: z.string().optional(),
       }).parse(await req.json());
 
       if (typeof body.apiKey === "string" && body.apiKey !== "") {
-        const model = body.model ?? getVectorSearchConfig().model;
+        const model = body.model ?? getEmbeddingConfig().model;
         const valid = await validateApiKey(body.apiKey, model);
         if (!valid) return json({ error: "Invalid API key — test embedding call failed" }, 400);
         setSetting("vector_search.api_key", body.apiKey);
@@ -584,20 +598,14 @@ export async function handleApiRequest(req: Request, url: URL): Promise<Response
         setSetting("vector_search.model", body.model);
       }
 
+      // Auto-trigger backfill if API key is configured
       let backfillStarted = false;
-      if (typeof body.enabled === "boolean") {
-        setSetting("vector_search.enabled", String(body.enabled));
-
-        // Trigger backfill when enabling with a valid key
-        if (body.enabled) {
-          const config = getVectorSearchConfig();
-          if (config.apiKey !== null) {
-            backfillEmbeddings().catch((err) =>
-              console.error("[backfill] Error:", err),
-            );
-            backfillStarted = true;
-          }
-        }
+      const config = getEmbeddingConfig();
+      if (config.apiKey !== null) {
+        backfillEmbeddings().catch((err) =>
+          console.error("[backfill] Error:", err),
+        );
+        backfillStarted = true;
       }
 
       return json({ ok: true, backfillStarted });
@@ -606,11 +614,11 @@ export async function handleApiRequest(req: Request, url: URL): Promise<Response
     }
   }
 
-  // POST /api/settings/vector-search/backfill
-  if (path === "/api/settings/vector-search/backfill" && req.method === "POST") {
-    const config = getVectorSearchConfig();
-    if (!config.enabled || config.apiKey === null) {
-      return json({ error: "Vector search not enabled or API key not set" }, 400);
+  // POST /api/settings/embeddings/backfill
+  if (path === "/api/settings/embeddings/backfill" && req.method === "POST") {
+    const config = getEmbeddingConfig();
+    if (config.apiKey === null) {
+      return json({ error: "Embedding API key not set" }, 400);
     }
     backfillEmbeddings().catch((err) =>
       console.error("[backfill] Error:", err),
@@ -618,8 +626,8 @@ export async function handleApiRequest(req: Request, url: URL): Promise<Response
     return json({ ok: true });
   }
 
-  // GET /api/settings/vector-search/status
-  if (path === "/api/settings/vector-search/status" && req.method === "GET") {
+  // GET /api/settings/embeddings/status
+  if (path === "/api/settings/embeddings/status" && req.method === "GET") {
     return json(getBackfillState());
   }
 

@@ -1,10 +1,10 @@
 import { getDb, isSqliteVecAvailable } from "../db/connection.ts";
 import type { SearchResult, SearchFilters } from "./search.ts";
-import { ScopeSchema, TagsSchema } from "./store.ts";
+import { ScopeSchema, TagsSchema, parseSource } from "./store.ts";
 import type { EntryRow } from "./store.ts";
 import { getSignalScores } from "./signals.ts";
 import { generateEmbedding } from "./embeddings.ts";
-import { getVectorSearchConfig } from "./settings.ts";
+import { getEmbeddingConfig } from "./settings.ts";
 
 // ── Embedding sync ────────────────────────────────────────────────────
 
@@ -63,8 +63,8 @@ export async function vectorSearch(
   limit = 10,
 ): Promise<SearchResult[]> {
   if (!isSqliteVecAvailable()) return [];
-  const config = getVectorSearchConfig();
-  if (!config.enabled || config.apiKey === null) return [];
+  const config = getEmbeddingConfig();
+  if (config.apiKey === null) return [];
 
   // Generate query embedding
   const queryEmbedding = await generateEmbedding(query, config.apiKey, config.model);
@@ -125,6 +125,9 @@ export async function vectorSearch(
       scope: scope.data,
       tags: TagsSchema.parse(JSON.parse(entry.tags)),
       project: entry.project,
+      org: entry.org,
+      source: parseSource(entry.source),
+      isCore: entry.is_core === 1,
       created: entry.created_at,
       updated: entry.updated_at,
       tokens: entry.tokens,

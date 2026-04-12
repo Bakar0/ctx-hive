@@ -6,8 +6,16 @@
 import { basename, join } from "node:path";
 import { appendFile } from "node:fs/promises";
 import { z } from "zod";
-import { tokenize } from "../ctx/search.ts";
 import { hiveRoot } from "../ctx/store.ts";
+
+/** Simple tokenizer for the retrieval gate. */
+export function tokenize(query: string): string[] {
+  return query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .split(/\s+/)
+    .filter((t) => t.length > 0);
+}
 
 // ── Constants ──────────────────────────────────────────────────────────
 
@@ -146,10 +154,12 @@ const DaemonSearchResultSchema = z.object({
 async function daemonSearch(
   query: string,
   project?: string,
+  org?: string,
   sessionId?: string,
 ): Promise<InjectResult[]> {
   const params = new URLSearchParams({ q: query, limit: String(MAX_RESULTS), source: "inject" });
   if (project !== undefined && project !== "") params.set("project", project);
+  if (org !== undefined && org !== "") params.set("org", org);
   if (sessionId !== undefined && sessionId !== "") params.set("sessionId", sessionId);
 
   const daemonUrl = await getDaemonUrl();
@@ -215,7 +225,18 @@ export async function handleInject(): Promise<void> {
     const project = payload.cwd !== undefined && payload.cwd !== "" ? basename(payload.cwd) : undefined;
     const sessionId = payload.session_id;
 
-    let results = await daemonSearch(promptText, project, sessionId);
+    // Resolve org from tracked repo for scope fan-out
+    let org: string | undefined;
+    if (payload.cwd !== undefined && payload.cwd !== "") {
+      try {
+        const { loadTrackedRepos, findTrackedRepoFor } = await import("../repo/tracking.ts");
+        const repos = loadTrackedRepos();
+        const repo = findTrackedRepoFor(payload.cwd, repos);
+        if (repo !== undefined && repo.org !== "") org = repo.org;
+      } catch { /* tracked repos not available */ }
+    }
+
+    let results = await daemonSearch(promptText, project, org, sessionId);
 
     // Filter by minimum score threshold
     results = results.filter((r) => r.score >= MIN_SCORE_THRESHOLD);

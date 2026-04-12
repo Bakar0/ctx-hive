@@ -1,6 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { shouldSearch } from "./hook.ts";
-import { tokenize } from "../ctx/search.ts";
+import { shouldSearch, tokenize } from "./hook.ts";
 
 function check(prompt: string): boolean {
   return shouldSearch(prompt, tokenize(prompt));

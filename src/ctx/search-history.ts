@@ -16,10 +16,8 @@ export interface SearchRecord {
   cwd?: string;
   sessionId?: string;
   resultCount: number;
-  results: { id: string; title: string; score: number; tokens: number; algorithm?: string }[];
+  results: { id: string; title: string; score: number; tokens: number }[];
   durationMs: number;
-  ftsDurationMs?: number;
-  vectorDurationMs?: number;
 }
 
 export interface SearchStats {
@@ -38,21 +36,20 @@ export function appendSearchRecord(record: SearchRecord): void {
 
   const tx = db.transaction(() => {
     db.prepare(`
-      INSERT INTO search_history (timestamp, source, query, project, cwd, session_id, result_count, duration_ms, fts_duration_ms, vector_duration_ms)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO search_history (timestamp, source, query, project, cwd, session_id, result_count, duration_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.timestamp, record.source, record.query, record.project ?? null,
       record.cwd ?? null, record.sessionId ?? null, record.resultCount, record.durationMs,
-      record.ftsDurationMs ?? null, record.vectorDurationMs ?? null,
     );
 
     const { id: historyId } = db.prepare<{ id: number }, []>("SELECT last_insert_rowid() as id").get()!;
 
     const insertResult = db.prepare(
-      "INSERT INTO search_results (history_id, entry_id, title, score, tokens, algorithm) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO search_results (history_id, entry_id, title, score, tokens) VALUES (?, ?, ?, ?, ?)",
     );
     for (const r of record.results) {
-      insertResult.run(historyId, r.id, r.title, r.score, r.tokens, r.algorithm ?? "fts5");
+      insertResult.run(historyId, r.id, r.title, r.score, r.tokens);
     }
   });
   tx();
@@ -86,11 +83,10 @@ export function loadSearchHistory(opts?: {
     id: number; timestamp: string; source: string; query: string;
     project: string | null; cwd: string | null; session_id: string | null;
     result_count: number; duration_ms: number;
-    fts_duration_ms: number | null; vector_duration_ms: number | null;
   }
   const historyRows = db.prepare<HistoryRow, (string | number)[]>(`
     SELECT h.id, h.timestamp, h.source, h.query, h.project, h.cwd, h.session_id,
-           h.result_count, h.duration_ms, h.fts_duration_ms, h.vector_duration_ms
+           h.result_count, h.duration_ms
     FROM search_history h
     ${where}
     ORDER BY h.timestamp DESC
@@ -103,10 +99,10 @@ export function loadSearchHistory(opts?: {
   const historyIds = historyRows.map((h) => h.id);
   const placeholders = historyIds.map(() => "?").join(",");
   interface ResultRow {
-    history_id: number; entry_id: string; title: string; score: number; tokens: number; algorithm: string;
+    history_id: number; entry_id: string; title: string; score: number; tokens: number;
   }
   const resultRows = db.prepare<ResultRow, number[]>(`
-    SELECT history_id, entry_id, title, score, tokens, algorithm
+    SELECT history_id, entry_id, title, score, tokens
     FROM search_results
     WHERE history_id IN (${placeholders})
   `).all(...historyIds);
@@ -114,7 +110,7 @@ export function loadSearchHistory(opts?: {
   const resultsByHistory = new Map<number, SearchRecord["results"]>();
   for (const r of resultRows) {
     const list = resultsByHistory.get(r.history_id) ?? [];
-    list.push({ id: r.entry_id, title: r.title, score: r.score, tokens: r.tokens, algorithm: r.algorithm });
+    list.push({ id: r.entry_id, title: r.title, score: r.score, tokens: r.tokens });
     resultsByHistory.set(r.history_id, list);
   }
 
@@ -128,8 +124,6 @@ export function loadSearchHistory(opts?: {
     resultCount: h.result_count,
     results: resultsByHistory.get(h.id) ?? [],
     durationMs: h.duration_ms,
-    ftsDurationMs: h.fts_duration_ms ?? undefined,
-    vectorDurationMs: h.vector_duration_ms ?? undefined,
   }));
 }
 
@@ -155,37 +149,33 @@ export function getSessionEntries(
 
 export interface SpeedTrendPoint {
   date: string;
-  avgFtsDurationMs: number | null;
-  avgVectorDurationMs: number | null;
-  count: number;
+  avgDurationMs: number;
+  queryCount: number;
 }
 
-export interface AlgorithmEvaluation {
-  avgRating: number;
-  totalEvaluated: number;
-  distribution: Record<string, number>;
+export interface ScoreBucket {
+  range: string;
+  count: number;
 }
 
 export interface SearchAnalytics {
   speedTrend: SpeedTrendPoint[];
-  evaluationByAlgorithm: Record<string, AlgorithmEvaluation>;
+  scoreDistribution: ScoreBucket[];
 }
 
 export function getSearchAnalytics(): SearchAnalytics {
   const db = getDb();
 
-  // Speed trend: avg durations per day, last 30 days
+  // Speed trend: avg duration and query count per day, last 30 days
   interface SpeedRow {
     date: string;
-    avg_fts: number | null;
-    avg_vec: number | null;
-    cnt: number;
+    avg_duration: number;
+    query_count: number;
   }
   const speedRows = db.prepare<SpeedRow, []>(`
     SELECT DATE(timestamp) as date,
-           AVG(fts_duration_ms) as avg_fts,
-           AVG(vector_duration_ms) as avg_vec,
-           COUNT(*) as cnt
+           AVG(duration_ms) as avg_duration,
+           COUNT(*) as query_count
     FROM search_history
     WHERE timestamp >= DATE('now', '-30 days')
     GROUP BY DATE(timestamp)
@@ -194,50 +184,36 @@ export function getSearchAnalytics(): SearchAnalytics {
 
   const speedTrend: SpeedTrendPoint[] = speedRows.map((r) => ({
     date: r.date,
-    avgFtsDurationMs: r.avg_fts,
-    avgVectorDurationMs: r.avg_vec,
-    count: r.cnt,
+    avgDurationMs: r.avg_duration,
+    queryCount: r.query_count,
   }));
 
-  // Evaluation by algorithm: join search_results → search_history → signal_evaluations
-  interface EvalRow {
-    algorithm: string;
-    rating: number;
+  // Score distribution: histogram of result scores in 5 buckets
+  interface BucketRow {
+    bucket: string;
+    count: number;
   }
-  const evalRows = db.prepare<EvalRow, []>(`
-    SELECT sr.algorithm, se.rating
-    FROM search_results sr
-    JOIN search_history sh ON sh.id = sr.history_id
-    JOIN signal_evaluations se
-      ON se.session_id = sh.session_id
-      AND se.entry_id = sr.entry_id
-    WHERE sh.session_id IS NOT NULL
+  const bucketRows = db.prepare<BucketRow, []>(`
+    SELECT
+      CASE
+        WHEN score < 0.2 THEN '0.0–0.2'
+        WHEN score < 0.4 THEN '0.2–0.4'
+        WHEN score < 0.6 THEN '0.4–0.6'
+        WHEN score < 0.8 THEN '0.6–0.8'
+        ELSE '0.8–1.0'
+      END as bucket,
+      COUNT(*) as count
+    FROM search_results
+    GROUP BY bucket
+    ORDER BY bucket ASC
   `).all();
 
-  // Post-process: split comma-separated algorithms and attribute to both groups
-  const groups: Record<string, { total: number; sum: number; distribution: Record<string, number> }> = {};
-  for (const row of evalRows) {
-    const algos = row.algorithm.split(",");
-    for (const algo of algos) {
-      const key = algo.trim();
-      if (key === "") continue;
-      groups[key] ??= { total: 0, sum: 0, distribution: { "-1": 0, "0": 0, "1": 0, "2": 0 } };
-      groups[key].total += 1;
-      groups[key].sum += row.rating;
-      groups[key].distribution[String(row.rating)] = (groups[key].distribution[String(row.rating)] ?? 0) + 1;
-    }
-  }
+  const scoreDistribution: ScoreBucket[] = bucketRows.map((r) => ({
+    range: r.bucket,
+    count: r.count,
+  }));
 
-  const evaluationByAlgorithm: Record<string, AlgorithmEvaluation> = {};
-  for (const [algo, data] of Object.entries(groups)) {
-    evaluationByAlgorithm[algo] = {
-      avgRating: data.total > 0 ? data.sum / data.total : 0,
-      totalEvaluated: data.total,
-      distribution: data.distribution,
-    };
-  }
-
-  return { speedTrend, evaluationByAlgorithm };
+  return { speedTrend, scoreDistribution };
 }
 
 // ── Stats ──────────────────────────────────────────────────────────────

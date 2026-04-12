@@ -2,7 +2,6 @@
   import StatCard from "../components/StatCard.svelte";
   import Pagination from "../components/Pagination.svelte";
   import MemoryDetail from "../components/MemoryDetail.svelte";
-  import AlgorithmBadge from "../components/AlgorithmBadge.svelte";
   import LineChart from "../charts/LineChart.svelte";
   import BarChart from "../charts/BarChart.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
@@ -27,35 +26,30 @@
   let hitRate = $derived(stats != null && stats.totalQueries > 0 ? Math.round(((stats.totalQueries - stats.zeroResultQueries) / stats.totalQueries) * 100) : 0);
 
   // ── Chart data ─────────────────────────────────────────
-  let speedSeries = $derived.by(() => {
+  let durationSeries = $derived.by(() => {
     if (!analytics?.speedTrend.length) return [];
-    const fts: { label: string; value: number }[] = [];
-    const vec: { label: string; value: number }[] = [];
+    const points: { label: string; value: number }[] = [];
     for (const p of analytics.speedTrend) {
-      const label = p.date.slice(5); // "MM-DD"
-      fts.push({ label, value: Math.round(p.avgFtsDurationMs ?? 0) });
-      vec.push({ label, value: Math.round(p.avgVectorDurationMs ?? 0) });
+      points.push({ label: p.date.slice(5), value: Math.round(p.avgDurationMs) });
     }
-    const series: { name: string; color: string; data: { label: string; value: number }[] }[] = [
-      { name: "FTS5", color: "var(--primary)", data: fts },
-    ];
-    if (vec.some((v) => v.value > 0)) {
-      series.push({ name: "Vector", color: "var(--purple)", data: vec });
-    }
-    return series;
+    return [{ name: "Duration", color: "var(--primary)", data: points }];
   });
 
-  let evalItems = $derived.by(() => {
-    if (!analytics?.evaluationByAlgorithm) return [];
-    const items: { label: string; value: number; color: string }[] = [];
-    const data = analytics.evaluationByAlgorithm;
-    if (data.fts5 && data.fts5.totalEvaluated > 0) {
-      items.push({ label: `FTS5 (${data.fts5.totalEvaluated})`, value: Number(data.fts5.avgRating.toFixed(2)), color: "var(--primary)" });
-    }
-    if (data.vector && data.vector.totalEvaluated > 0) {
-      items.push({ label: `Vector (${data.vector.totalEvaluated})`, value: Number(data.vector.avgRating.toFixed(2)), color: "var(--purple)" });
-    }
-    return items;
+  const bucketColors: Record<string, string> = {
+    "0.0–0.2": "var(--destructive)",
+    "0.2–0.4": "var(--warning, #e67e22)",
+    "0.4–0.6": "var(--yellow, #f1c40f)",
+    "0.6–0.8": "var(--accent, #3498db)",
+    "0.8–1.0": "var(--success)",
+  };
+
+  let scoreItems = $derived.by(() => {
+    if (!analytics?.scoreDistribution?.length) return [];
+    return analytics.scoreDistribution.map((b) => ({
+      label: b.range,
+      value: b.count,
+      color: bucketColors[b.range] ?? "var(--primary)",
+    }));
   });
 
   // ── Data fetching ──────────────────────────────────────
@@ -92,6 +86,12 @@
     }
   }
 
+  function avgScore(results: SearchRecord["results"]): string {
+    if (!results?.length) return "\u2014";
+    const avg = results.reduce((s, r) => s + r.score, 0) / results.length;
+    return avg.toFixed(2);
+  }
+
   export function fetchData() {
     fetchHistory();
     fetchAnalytics();
@@ -101,7 +101,7 @@
 <div class="flex items-center justify-between mb-6">
   <div>
     <h1 class="text-xl font-semibold mb-1">Search</h1>
-    <p class="text-sm text-muted-foreground">Search history, algorithm performance, and evaluation metrics</p>
+    <p class="text-sm text-muted-foreground">Search history, performance trends, and score distribution</p>
   </div>
 </div>
 
@@ -121,25 +121,25 @@
 <div class="grid grid-cols-2 gap-4 mb-6">
   <Card.Root>
     <div class="p-4 border-b border-border">
-      <h3 class="text-sm font-semibold">Algorithm Speed</h3>
-      <p class="text-xs text-muted-foreground mt-0.5">Avg duration per day (ms)</p>
+      <h3 class="text-sm font-semibold">Search Duration Trend</h3>
+      <p class="text-xs text-muted-foreground mt-0.5">Avg latency per day (ms), last 30 days</p>
     </div>
     <div class="p-4">
-      <LineChart series={speedSeries} />
+      <LineChart series={durationSeries} />
     </div>
   </Card.Root>
 
   <Card.Root>
     <div class="p-4 border-b border-border">
-      <h3 class="text-sm font-semibold">Evaluation by Algorithm</h3>
-      <p class="text-xs text-muted-foreground mt-0.5">Avg relevance rating (-1 to 2)</p>
+      <h3 class="text-sm font-semibold">Score Distribution</h3>
+      <p class="text-xs text-muted-foreground mt-0.5">Relevance score histogram across all results</p>
     </div>
     <div class="p-4">
-      {#if evalItems.length > 0}
-        <BarChart items={evalItems} />
+      {#if scoreItems.length > 0}
+        <BarChart items={scoreItems} />
       {:else}
         <div class="flex items-center justify-center h-40 text-muted-foreground text-xs">
-          No evaluation data yet — appears after sessions close
+          No score data yet
         </div>
       {/if}
     </div>
@@ -164,15 +164,13 @@
           <Table.Head>Source</Table.Head>
           <Table.Head>Query</Table.Head>
           <Table.Head>Results</Table.Head>
-          <Table.Head>FTS5</Table.Head>
-          <Table.Head>FTS5 Tok</Table.Head>
-          <Table.Head>Vector</Table.Head>
-          <Table.Head>Vec Tok</Table.Head>
+          <Table.Head>Duration</Table.Head>
+          <Table.Head>Avg Score</Table.Head>
         </Table.Row>
       </Table.Header>
       <Table.Body>
         {#if allHistory.length === 0}
-          <Table.Row><Table.Cell colspan={9} class="text-center text-muted-foreground py-8">No search history yet</Table.Cell></Table.Row>
+          <Table.Row><Table.Cell colspan={7} class="text-center text-muted-foreground py-8">No search history yet</Table.Cell></Table.Row>
         {:else}
           {#each pageItems as r, i}
             {@const idx = (page - 1) * pageSize + i}
@@ -189,16 +187,12 @@
               </Table.Cell>
               <Table.Cell class="font-mono text-xs max-w-[250px] truncate">{r.query}</Table.Cell>
               <Table.Cell class="font-mono text-xs {r.resultCount > 0 ? 'text-success' : 'text-destructive'}">{r.resultCount}</Table.Cell>
-              {@const ftsTok = r.results?.filter((res) => res.algorithm == null || res.algorithm.includes("fts5")).reduce((sum, res) => sum + (res.tokens ?? 0), 0) ?? 0}
-              {@const vecTok = r.results?.filter((res) => res.algorithm != null && res.algorithm.includes("vector")).reduce((sum, res) => sum + (res.tokens ?? 0), 0) ?? 0}
-              <Table.Cell class="font-mono text-xs text-muted-foreground">{r.ftsDurationMs != null ? `${r.ftsDurationMs}ms` : "\u2014"}</Table.Cell>
-              <Table.Cell class="font-mono text-xs text-muted-foreground">{ftsTok > 0 ? ftsTok : "\u2014"}</Table.Cell>
-              <Table.Cell class="font-mono text-xs text-muted-foreground">{r.vectorDurationMs != null ? `${r.vectorDurationMs}ms` : "\u2014"}</Table.Cell>
-              <Table.Cell class="font-mono text-xs text-muted-foreground">{vecTok > 0 ? vecTok : "\u2014"}</Table.Cell>
+              <Table.Cell class="font-mono text-xs text-muted-foreground">{r.durationMs}ms</Table.Cell>
+              <Table.Cell class="font-mono text-xs text-muted-foreground">{avgScore(r.results)}</Table.Cell>
             </Table.Row>
             {#if expandedIdx === idx && r.results?.length}
               <Table.Row class="hover:bg-transparent">
-                <Table.Cell colspan={9} class="!p-0">
+                <Table.Cell colspan={7} class="!p-0">
                   <div class="p-3 pl-12 bg-background border-t border-border">
                     <p class="font-mono text-xs mb-2 whitespace-pre-wrap break-all">{r.query}</p>
                     {#each r.results as result}
@@ -210,13 +204,6 @@
                       >
                         <span class="font-mono text-muted-foreground min-w-10">{result.score.toFixed(2)}</span>
                         <span class="text-primary">{result.title}</span>
-                        {#if result.algorithm}
-                          {#each result.algorithm.split(",") as algo}
-                            {#if algo === "fts5" || algo === "vector"}
-                              <AlgorithmBadge algorithm={algo as "fts5" | "vector"} />
-                            {/if}
-                          {/each}
-                        {/if}
                         <span class="font-mono text-dim text-[10px]">{result.id}</span>
                       </div>
                     {/each}

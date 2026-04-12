@@ -5,9 +5,7 @@ import {
   getSetting,
   setSetting,
   deleteSetting,
-  isVectorSearchEnabled,
-  getOpenRouterApiKey,
-  getVectorSearchConfig,
+  getEmbeddingConfig,
 } from "./settings.ts";
 
 let db: Database;
@@ -49,43 +47,17 @@ describe("settings CRUD", () => {
   });
 });
 
-describe("vector search helpers", () => {
-  test("isVectorSearchEnabled defaults to false", () => {
-    expect(isVectorSearchEnabled()).toBe(false);
-  });
-
-  test("isVectorSearchEnabled returns true when set", () => {
-    setSetting("vector_search.enabled", "true");
-    expect(isVectorSearchEnabled()).toBe(true);
-  });
-
-  test("isVectorSearchEnabled returns false for non-true value", () => {
-    setSetting("vector_search.enabled", "false");
-    expect(isVectorSearchEnabled()).toBe(false);
-  });
-
-  test("getOpenRouterApiKey returns null when not set", () => {
-    expect(getOpenRouterApiKey()).toBeNull();
-  });
-
-  test("getOpenRouterApiKey returns stored key", () => {
-    setSetting("vector_search.api_key", "sk-or-test-key");
-    expect(getOpenRouterApiKey()).toBe("sk-or-test-key");
-  });
-
-  test("getVectorSearchConfig returns defaults", () => {
-    const config = getVectorSearchConfig();
-    expect(config.enabled).toBe(false);
+describe("embedding config", () => {
+  test("getEmbeddingConfig returns defaults", () => {
+    const config = getEmbeddingConfig();
     expect(config.apiKey).toBeNull();
     expect(config.model).toBe("openai/text-embedding-3-small");
   });
 
-  test("getVectorSearchConfig returns stored values", () => {
-    setSetting("vector_search.enabled", "true");
+  test("getEmbeddingConfig returns stored values", () => {
     setSetting("vector_search.api_key", "sk-or-key");
     setSetting("vector_search.model", "openai/text-embedding-3-large");
-    const config = getVectorSearchConfig();
-    expect(config.enabled).toBe(true);
+    const config = getEmbeddingConfig();
     expect(config.apiKey).toBe("sk-or-key");
     expect(config.model).toBe("openai/text-embedding-3-large");
   });

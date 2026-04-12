@@ -1,5 +1,5 @@
 import { generateEmbeddings } from "./embeddings.ts";
-import { getVectorSearchConfig } from "./settings.ts";
+import { getEmbeddingConfig } from "./settings.ts";
 import { syncEntryEmbedding, getEntriesMissingEmbeddings } from "./vector-search.ts";
 
 // ── Backfill state (module-level for status API) ──────────────────────
@@ -30,8 +30,8 @@ export async function backfillEmbeddings(
 ): Promise<BackfillState> {
   if (state.inProgress) return { ...state };
 
-  const config = getVectorSearchConfig();
-  if (!config.enabled || config.apiKey === null) {
+  const config = getEmbeddingConfig();
+  if (config.apiKey === null) {
     return { inProgress: false, done: 0, total: 0, failed: 0 };
   }
 

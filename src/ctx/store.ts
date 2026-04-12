@@ -3,13 +3,14 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import { countTokens } from "@anthropic-ai/tokenizer";
 import { getDb } from "../db/connection.ts";
-import { isVectorSearchEnabled, getVectorSearchConfig } from "./settings.ts";
+import { getEmbeddingConfig } from "./settings.ts";
 import { generateEmbedding } from "./embeddings.ts";
 import { syncEntryEmbedding } from "./vector-search.ts";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
 export type Scope = "project" | "org" | "personal";
+export type EntrySource = "mined" | "manual" | "imported";
 
 export interface EntryMeta {
   id: string;
@@ -17,13 +18,16 @@ export interface EntryMeta {
   scope: Scope;
   tags: string[];
   project: string;
+  org: string;
+  source: EntrySource;
+  isCore: boolean;
   created: string;
   updated: string;
   tokens: number;
 }
 
 export interface IndexEntry extends EntryMeta {
-  path: string; // kept for backward compat — derived as "entries/{scope}/{slug}.md"
+  path: string; // derived as "entries/{scope}/{slug}.md"
 }
 
 export interface Entry extends EntryMeta {
@@ -37,7 +41,13 @@ const HIVE_ROOT = join(homedir(), ".ctx-hive");
 export const SCOPES: Scope[] = ["project", "org", "personal"];
 
 export const ScopeSchema = z.enum(["project", "org", "personal"]);
+export const EntrySourceSchema = z.enum(["mined", "manual", "imported"]);
 export const TagsSchema = z.array(z.string());
+
+export function parseSource(raw: string): EntrySource {
+  const result = EntrySourceSchema.safeParse(raw);
+  return result.success ? result.data : "mined";
+}
 
 export function isScope(value: string): value is Scope {
   return (SCOPES as string[]).includes(value);
@@ -74,8 +84,11 @@ export interface EntryRow {
   scope: string;
   tags: string;
   project: string;
+  org: string;
   body: string;
   tokens: number;
+  source: string;
+  is_core: number;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -135,6 +148,9 @@ function rowToMeta(row: EntryRow): EntryMeta {
     scope: ScopeSchema.parse(row.scope),
     tags: TagsSchema.parse(JSON.parse(row.tags)),
     project: row.project,
+    org: row.org,
+    source: parseSource(row.source),
+    isCore: row.is_core === 1,
     created: row.created_at,
     updated: row.updated_at,
     tokens: row.tokens,
@@ -170,13 +186,14 @@ export function writeEntry(meta: EntryMeta, body: string, options?: RevisionOpti
 
   const doWrite = db.transaction(() => {
     db.prepare(`
-      INSERT INTO entries (id, title, slug, scope, tags, project, body, tokens, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO entries (id, title, slug, scope, tags, project, org, body, tokens, source, is_core, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = excluded.title, slug = excluded.slug, scope = excluded.scope,
-        tags = excluded.tags, project = excluded.project, body = excluded.body,
-        tokens = excluded.tokens, updated_at = excluded.updated_at
-    `).run(meta.id, meta.title, slug, meta.scope, tags, meta.project, body, tokens, meta.created || now, now);
+        tags = excluded.tags, project = excluded.project, org = excluded.org,
+        body = excluded.body, tokens = excluded.tokens, source = excluded.source,
+        is_core = excluded.is_core, updated_at = excluded.updated_at
+    `).run(meta.id, meta.title, slug, meta.scope, tags, meta.project, meta.org, body, tokens, meta.source, meta.isCore ? 1 : 0, meta.created || now, now);
 
     recordRevision(meta.id, action, { title: meta.title, scope: meta.scope, tags, project: meta.project, body, tokens }, options);
   });
@@ -213,7 +230,7 @@ export function deleteEntry(scope: Scope, slug: string, options?: RevisionOption
 export function loadIndex(): IndexEntry[] {
   const db = getDb();
   const rows = db.prepare<EntryRow, []>(
-    "SELECT id, title, slug, scope, tags, project, '' as body, tokens, created_at, updated_at, deleted_at FROM entries WHERE deleted_at IS NULL ORDER BY updated_at DESC",
+    "SELECT id, title, slug, scope, tags, project, org, '' as body, tokens, source, is_core, created_at, updated_at, deleted_at FROM entries WHERE deleted_at IS NULL ORDER BY updated_at DESC",
   ).all();
   return rows.map(rowToIndexEntry);
 }
@@ -224,12 +241,12 @@ export function loadIndex(): IndexEntry[] {
 export function loadIndexEntries(): (IndexEntry & { body: string })[] {
   const db = getDb();
   const rows = db.prepare<EntryRow, []>(
-    "SELECT id, title, slug, scope, tags, project, body, tokens, created_at, updated_at, deleted_at FROM entries WHERE deleted_at IS NULL ORDER BY updated_at DESC",
+    "SELECT id, title, slug, scope, tags, project, org, body, tokens, source, is_core, created_at, updated_at, deleted_at FROM entries WHERE deleted_at IS NULL ORDER BY updated_at DESC",
   ).all();
   return rows.map((row) => ({ ...rowToIndexEntry(row), body: row.body }));
 }
 
-/** No-op — kept for backward compat. FTS5 triggers handle index sync. */
+/** No-op — index is maintained by SQLite directly. */
 export function rebuildIndex(): IndexEntry[] {
   return loadIndex();
 }
@@ -292,6 +309,8 @@ export function parseFrontmatter(raw: string): { meta: EntryMeta; body: string }
   const scopeVal = str("scope");
 
   const tokensVal = str("tokens");
+  const sourceVal = str("source");
+  const isCoreVal = str("is_core");
   return {
     meta: {
       id: str("id"),
@@ -299,6 +318,9 @@ export function parseFrontmatter(raw: string): { meta: EntryMeta; body: string }
       scope: isScope(scopeVal) ? scopeVal : "personal",
       tags: Array.isArray(meta.tags) ? (meta.tags as unknown[]).filter((t): t is string => typeof t === "string") : [],
       project: str("project"),
+      org: str("org"),
+      source: parseSource(sourceVal),
+      isCore: isCoreVal === "true" || isCoreVal === "1",
       created: str("created"),
       updated: str("updated"),
       tokens: tokensVal !== "" ? parseInt(tokensVal, 10) : 0,
@@ -315,6 +337,9 @@ title: "${meta.title}"
 scope: "${meta.scope}"
 tags: ${tags}
 project: "${meta.project}"
+org: "${meta.org}"
+source: "${meta.source}"
+is_core: ${meta.isCore}
 created: "${meta.created}"
 updated: "${meta.updated}"
 tokens: ${meta.tokens}
@@ -327,8 +352,7 @@ ${body}
 // ── Embedding helper ──────────────────────────────────────────────────
 
 function maybeGenerateEmbedding(entryId: string, title: string, body: string): void {
-  if (!isVectorSearchEnabled()) return;
-  const config = getVectorSearchConfig();
+  const config = getEmbeddingConfig();
   if (config.apiKey === null) return;
   const text = `${title}\n${body}`;
   generateEmbedding(text, config.apiKey, config.model)

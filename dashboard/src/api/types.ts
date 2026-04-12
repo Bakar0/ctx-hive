@@ -189,10 +189,8 @@ export interface SearchRecord {
   cwd?: string;
   sessionId?: string;
   resultCount: number;
-  results: { id: string; title: string; score: number; tokens?: number; algorithm?: string }[];
+  results: { id: string; title: string; score: number; tokens?: number }[];
   durationMs: number;
-  ftsDurationMs?: number;
-  vectorDurationMs?: number;
 }
 
 export interface SearchStats {
@@ -204,9 +202,7 @@ export interface SearchStats {
   avgScoreOfServed: number;
 }
 
-// ── Multi-algorithm search types ────────────────────────────────────
-
-export type Algorithm = "fts5" | "vector";
+// ── Search result types ──────────────────────────────────────────────
 
 export interface SearchResultEntry {
   id: string;
@@ -220,20 +216,11 @@ export interface SearchResultEntry {
   path: string;
   created: string;
   updated: string;
-  algorithms?: Algorithm[];
 }
 
-export interface AlgorithmResult {
-  algorithm: Algorithm;
-  results: SearchResultEntry[];
-  durationMs: number;
-}
-
-export interface MultiSearchResponse {
+export interface SearchResponse {
   query: string;
-  merged: SearchResultEntry[];
-  algorithms: AlgorithmResult[];
-  mergeStrategy: "fts5-only" | "rrf";
+  results: SearchResultEntry[];
 }
 
 // ── Vector search settings types ────────────────────────────────────
@@ -251,20 +238,18 @@ export interface VectorSearchSettings {
 
 export interface SpeedTrendPoint {
   date: string;
-  avgFtsDurationMs: number | null;
-  avgVectorDurationMs: number | null;
-  count: number;
+  avgDurationMs: number;
+  queryCount: number;
 }
 
-export interface AlgorithmEvaluation {
-  avgRating: number;
-  totalEvaluated: number;
-  distribution: Record<string, number>;
+export interface ScoreBucket {
+  range: string;
+  count: number;
 }
 
 export interface SearchAnalytics {
   speedTrend: SpeedTrendPoint[];
-  evaluationByAlgorithm: Record<string, AlgorithmEvaluation>;
+  scoreDistribution: ScoreBucket[];
 }
 
 export interface BackfillStatus {

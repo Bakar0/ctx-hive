@@ -10,16 +10,20 @@ describe("openDb", () => {
     const names = tables.map((t) => t.name);
 
     expect(names).toContain("entries");
+    expect(names).toContain("entry_files");
     expect(names).toContain("jobs");
     expect(names).toContain("pipeline_executions");
     expect(names).toContain("pipeline_stages");
     expect(names).toContain("pipeline_messages");
     expect(names).toContain("search_history");
     expect(names).toContain("search_results");
-    expect(names).toContain("signal_hits");
     expect(names).toContain("signal_evaluations");
     expect(names).toContain("tracked_repos");
     expect(names).toContain("schema_meta");
+
+    // FTS5 and signal_hits should NOT exist (removed in V9)
+    expect(names).not.toContain("entries_fts");
+    expect(names).not.toContain("signal_hits");
 
     db.close();
   });
@@ -32,94 +36,53 @@ describe("openDb", () => {
     db.close();
   });
 
-  test("creates FTS5 virtual table", () => {
-    const db = openDb(":memory:");
-    const tables = db
-      .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name='entries_fts'")
-      .all();
-    expect(tables.length).toBe(1);
-    db.close();
-  });
-
-  test("schema version is 8", () => {
+  test("schema version is 9", () => {
     const db = openDb(":memory:");
     const row = db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='version'").get()!;
-    expect(row.value).toBe("8");
+    expect(row.value).toBe("9");
     db.close();
   });
 
   test("ensureSchema is idempotent", () => {
     const db = openDb(":memory:");
-    // Opening again with same DB should not throw (schema already exists)
-    // We can't re-run openDb on same handle, but ensureSchema is called internally
     const row = db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='version'").get()!;
-    expect(row.value).toBe("8");
+    expect(row.value).toBe("9");
     db.close();
   });
 
-  test("FTS5 triggers sync on insert", () => {
+  test("entries table has new columns", () => {
     const db = openDb(":memory:");
     db.exec(`
-      INSERT INTO entries (id, title, slug, scope, tags, project, body, tokens, created_at, updated_at)
-      VALUES ('test1', 'Test Entry', 'test-entry', 'project', '["tag1", "tag2"]', 'myproject', 'hello world body', 100, '2026-01-01', '2026-01-01')
+      INSERT INTO entries (id, title, slug, scope, tags, project, org, body, tokens, source, is_core, created_at, updated_at)
+      VALUES ('test1', 'Test Entry', 'test-entry', 'project', '[]', 'myproject', 'myorg', 'hello world', 100, 'manual', 1, '2026-01-01', '2026-01-01')
     `);
 
-    // FTS5 should find the entry
-    const results = db
-      .query<{ title: string }, []>("SELECT * FROM entries_fts WHERE entries_fts MATCH 'hello'")
-      .all();
-    expect(results.length).toBe(1);
-    expect(results[0]!.title).toBe("Test Entry");
-
-    // Search by tag
-    const tagResults = db
-      .query("SELECT * FROM entries_fts WHERE entries_fts MATCH 'tag1'")
-      .all();
-    expect(tagResults.length).toBe(1);
+    const row = db.query<{ org: string; source: string; is_core: number }, []>(
+      "SELECT org, source, is_core FROM entries WHERE id = 'test1'",
+    ).get()!;
+    expect(row.org).toBe("myorg");
+    expect(row.source).toBe("manual");
+    expect(row.is_core).toBe(1);
 
     db.close();
   });
 
-  test("FTS5 triggers sync on delete", () => {
+  test("entry_files table exists", () => {
     const db = openDb(":memory:");
     db.exec(`
-      INSERT INTO entries (id, title, slug, scope, tags, project, body, tokens, created_at, updated_at)
-      VALUES ('test1', 'Test Entry', 'test-entry', 'project', '[]', '', 'hello world', 100, '2026-01-01', '2026-01-01')
+      INSERT INTO entries (id, title, slug, scope, tags, project, org, body, tokens, source, is_core, created_at, updated_at)
+      VALUES ('test1', 'Test', 'test', 'project', '[]', '', '', '', 0, 'imported', 1, '2026-01-01', '2026-01-01')
     `);
 
-    db.exec("DELETE FROM entries WHERE id = 'test1'");
-
-    const results = db
-      .query("SELECT * FROM entries_fts WHERE entries_fts MATCH 'hello'")
-      .all();
-    expect(results.length).toBe(0);
-
-    db.close();
-  });
-
-  test("FTS5 BM25 ranking works", () => {
-    const db = openDb(":memory:");
-
-    // Insert entries with different relevance
     db.exec(`
-      INSERT INTO entries (id, title, slug, scope, tags, project, body, tokens, created_at, updated_at) VALUES
-      ('a', 'Database Guide', 'db-guide', 'project', '["database"]', '', 'A guide about database design', 100, '2026-01-01', '2026-01-01'),
-      ('b', 'Other Topic', 'other', 'project', '[]', '', 'This mentions database once', 100, '2026-01-01', '2026-01-01')
+      INSERT INTO entry_files (entry_id, original_name, mime_type, file_path, size_bytes, imported_at)
+      VALUES ('test1', 'doc.pdf', 'application/pdf', '/tmp/doc.pdf', 1024, '2026-01-01')
     `);
 
-    const results = db
-      .query<{ id: string; score: number }, []>(`
-        SELECT e.id, bm25(entries_fts, 5.0, 3.0, 1.0) as score
-        FROM entries_fts
-        JOIN entries e ON entries_fts.rowid = e.rowid
-        WHERE entries_fts MATCH 'database'
-        ORDER BY score
-      `)
-      .all();
-
-    expect(results.length).toBe(2);
-    // 'a' should rank higher (title + tag + body match vs just body)
-    expect(results[0]!.id).toBe("a");
+    const row = db.query<{ original_name: string }, []>(
+      "SELECT original_name FROM entry_files WHERE entry_id = 'test1'",
+    ).get()!;
+    expect(row.original_name).toBe("doc.pdf");
 
     db.close();
   });

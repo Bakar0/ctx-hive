@@ -37,6 +37,9 @@ export function ensureSchema(db: Database): void {
   if (currentVersion < 8) {
     migrateToV8(db);
   }
+  if (currentVersion < 9) {
+    migrateToV9(db);
+  }
 }
 
 // ── V1 Schema ─────────────────────────────────────────────────────────
@@ -433,6 +436,72 @@ function migrateToV8(db: Database): void {
       FROM entries`);
 
     db.exec("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', '8')");
+  });
+
+  migrate();
+}
+
+// ── V9: Drop FTS5, add org/source/is_core, entry_files ──────────────
+
+function migrateToV9(db: Database): void {
+  const migrate = db.transaction(() => {
+    // ── Drop FTS5 virtual table and triggers ─────────────────────
+    db.exec("DROP TRIGGER IF EXISTS entries_ai");
+    db.exec("DROP TRIGGER IF EXISTS entries_ad");
+    db.exec("DROP TRIGGER IF EXISTS entries_au");
+    db.exec("DROP TABLE IF EXISTS entries_fts");
+
+    // ── Drop signal_hits (keep signal_evaluations) ───────────────
+    db.exec("DROP TABLE IF EXISTS signal_hits");
+
+    // ── Clean up vector_search settings (no longer toggled) ──────
+    db.exec("DELETE FROM settings WHERE key = 'vector_search.enabled'");
+
+    // ── Recreate entries with new columns, without embedding ─────
+    db.exec(`CREATE TABLE entries_new (
+      id         TEXT PRIMARY KEY,
+      title      TEXT NOT NULL,
+      slug       TEXT NOT NULL,
+      scope      TEXT NOT NULL CHECK(scope IN ('project', 'org', 'personal')),
+      tags       TEXT NOT NULL DEFAULT '[]',
+      project    TEXT NOT NULL DEFAULT '',
+      org        TEXT NOT NULL DEFAULT '',
+      body       TEXT NOT NULL DEFAULT '',
+      tokens     INTEGER NOT NULL DEFAULT 0,
+      source     TEXT NOT NULL DEFAULT 'mined',
+      is_core    INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    )`);
+    db.exec(`INSERT INTO entries_new (id, title, slug, scope, tags, project, body, tokens, source, is_core, created_at, updated_at, deleted_at)
+      SELECT id, title, slug, scope, tags, project, body, tokens, 'mined', 0, created_at, updated_at, deleted_at
+      FROM entries`);
+    db.exec("DROP TABLE entries");
+    db.exec("ALTER TABLE entries_new RENAME TO entries");
+    db.exec("CREATE INDEX idx_entries_scope ON entries(scope)");
+    db.exec("CREATE INDEX idx_entries_project ON entries(project)");
+    db.exec("CREATE INDEX idx_entries_org ON entries(org)");
+    db.exec("CREATE INDEX idx_entries_core ON entries(is_core)");
+    db.exec("CREATE INDEX idx_entries_deleted ON entries(deleted_at)");
+    db.exec("CREATE UNIQUE INDEX idx_entries_scope_slug ON entries(scope, slug)");
+
+    // ── Backfill org from tracked_repos ──────────────────────────
+    db.exec(`UPDATE entries SET org = (
+      SELECT tr.org FROM tracked_repos tr WHERE tr.name = entries.project
+    ) WHERE project != '' AND org = ''`);
+
+    // ── File import tracking ─────────────────────────────────────
+    db.exec(`CREATE TABLE entry_files (
+      entry_id      TEXT PRIMARY KEY,
+      original_name TEXT NOT NULL,
+      mime_type     TEXT NOT NULL,
+      file_path     TEXT NOT NULL,
+      size_bytes    INTEGER NOT NULL,
+      imported_at   TEXT NOT NULL
+    )`);
+
+    db.exec("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', '9')");
   });
 
   migrate();

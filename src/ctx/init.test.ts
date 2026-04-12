@@ -143,6 +143,9 @@ test("buildRepoPrompt includes existing entries", () => {
       created: "2026-01-01T00:00:00Z",
       updated: "2026-01-01T00:00:00Z",
       tokens: 0,
+      org: "",
+      source: "mined" as const,
+      isCore: false,
       path: "entries/project/auth-patterns.md",
     },
   ];
@@ -209,6 +212,9 @@ test("buildSessionPrompt includes existing entries with dedup note", () => {
       created: "2026-01-01T00:00:00Z",
       updated: "2026-01-01T00:00:00Z",
       tokens: 0,
+      org: "",
+      source: "mined" as const,
+      isCore: false,
       path: "entries/project/auth-patterns.md",
     },
   ];

@@ -22,24 +22,14 @@ export function deleteSetting(key: string): void {
   db.prepare("DELETE FROM settings WHERE key = ?").run(key);
 }
 
-// ── Vector search convenience helpers ─────────────────────────────────
+// ── Embedding config ─────────────────────────────────────────────────
 
-export function isVectorSearchEnabled(): boolean {
-  return getSetting("vector_search.enabled") === "true";
-}
-
-export function getOpenRouterApiKey(): string | null {
-  return getSetting("vector_search.api_key");
-}
-
-export function getVectorSearchConfig(): {
-  enabled: boolean;
+export function getEmbeddingConfig(): {
   apiKey: string | null;
   model: string;
 } {
   return {
-    enabled: isVectorSearchEnabled(),
-    apiKey: getOpenRouterApiKey(),
+    apiKey: getSetting("vector_search.api_key"),
     model: getSetting("vector_search.model") ?? "openai/text-embedding-3-small",
   };
 }

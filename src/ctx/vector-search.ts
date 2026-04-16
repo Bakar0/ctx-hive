@@ -87,8 +87,8 @@ export async function vectorSearch(
   const ids = vecRows.map((r) => r.entry_id);
   const placeholders = ids.map(() => "?").join(",");
   const entryRows = db.prepare<EntryRow, string[]>(`
-    SELECT id, title, slug, scope, tags, project,
-           SUBSTR(body, 1, 150) as body, tokens,
+    SELECT id, title, slug, scope, tags, project, org,
+           SUBSTR(body, 1, 150) as body, tokens, source, is_core,
            created_at, updated_at
     FROM entries
     WHERE id IN (${placeholders}) AND deleted_at IS NULL

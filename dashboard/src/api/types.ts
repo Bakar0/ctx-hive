@@ -104,6 +104,8 @@ export interface IndexEntry {
   updated: string;
   tokens: number;
   path: string;
+  source?: string;
+  isCore?: boolean;
 }
 
 export interface MemoryEntry extends IndexEntry {
@@ -113,6 +115,16 @@ export interface MemoryEntry extends IndexEntry {
 export interface DeletedEntry extends IndexEntry {
   body: string;
   deletedAt: string;
+}
+
+export interface NativeMemory {
+  filePath: string;
+  project: string;
+  name: string;
+  description: string;
+  type: string;
+  body: string;
+  mtime: string;
 }
 
 export type RevisionAction = "created" | "updated" | "deleted" | "restored";

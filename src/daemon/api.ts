@@ -48,6 +48,7 @@ import { triggerDrain, abortJob } from "./serve.ts";
 import { errorMessage } from "../git/run.ts";
 import { pollSingleRepo, listBranchWatches, addBranchWatch, removeBranchWatch, listRemoteBranches } from "./branch-watcher.ts";
 import { getWorktreePath } from "../repo/clone.ts";
+import { loadAllNativeMemories } from "../adapter/native-memories.ts";
 import { listExecutions, readManifest, readMessage, canonicalStageName } from "../pipeline/messages.ts";
 import { PipelineExecutionSchema, type PipelineExecution } from "../pipeline/schema.ts";
 
@@ -469,6 +470,12 @@ export async function handleApiRequest(req: Request, url: URL): Promise<Response
   // GET /api/memories/deleted — soft-deleted entries
   if (path === "/api/memories/deleted" && req.method === "GET") {
     return json(getDeletedEntries());
+  }
+
+  // GET /api/native-memories — raw Claude Code native memory files (read-only)
+  if (path === "/api/native-memories" && req.method === "GET") {
+    const memories = await loadAllNativeMemories();
+    return json(memories);
   }
 
   // GET /api/revisions?limit=&action=&executionId= — recent revisions across all entries

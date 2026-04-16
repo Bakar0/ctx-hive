@@ -29,6 +29,7 @@ export interface SearchMeta {
 // ── Core boost ─────────────────────────────────────────────────────────
 
 const CORE_BOOST = 1.5;
+const NATIVE_BOOST = 1.2;
 
 // ── Search ─────────────────────────────────────────────────────────────
 
@@ -54,10 +55,12 @@ export async function search(
   // Apply scope fan-out (vectorSearch doesn't know about org-based fan-out)
   let results = applyFilters(vectorResults, filters);
 
-  // Boost core memories
+  // Boost core and native memories
   for (const r of results) {
     if (r.isCore) {
       r.score *= CORE_BOOST;
+    } else if (r.source === "native") {
+      r.score *= NATIVE_BOOST;
     }
   }
 

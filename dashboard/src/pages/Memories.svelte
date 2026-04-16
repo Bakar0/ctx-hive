@@ -29,6 +29,7 @@
   let scopeFilter = $state("");
   let projectFilter = $state("");
   let tagFilter = $state("");
+  let sourceFilter = $state("");
   let scoreFilter = $state("");
   let freshnessFilter = $state("");
   let sortBy = $state("newest");
@@ -91,6 +92,7 @@
     if (scopeFilter !== "") list = list.filter((c) => c.scope === scopeFilter);
     if (projectFilter !== "") list = list.filter((c) => c.project === projectFilter);
     if (tagFilter !== "") list = list.filter((c) => (c.tags ?? []).includes(tagFilter));
+    if (sourceFilter !== "") list = list.filter((c) => (c.source ?? "mined") === sourceFilter);
     if (scoreFilter !== "") list = list.filter((c) => scoreTier(c.id) === scoreFilter);
     if (freshnessFilter !== "") list = list.filter((c) => freshness(c.id) === freshnessFilter);
     list = [...list];
@@ -238,6 +240,10 @@
       <option value="">All tags</option>
       {#each allTags as t}<option value={t}>{t}</option>{/each}
     </select>
+    <select class="h-8 rounded-md border border-input bg-muted px-2.5 text-xs text-foreground outline-none focus:border-primary" bind:value={sourceFilter} onchange={resetPage}>
+      <option value="">All sources</option>
+      <option value="mined">Mined</option><option value="manual">Manual</option><option value="native">Native</option><option value="imported">Imported</option>
+    </select>
     <select class="h-8 rounded-md border border-input bg-muted px-2.5 text-xs text-foreground outline-none focus:border-primary" bind:value={scoreFilter} onchange={resetPage}>
       <option value="">All scores</option>
       <option value="high">High (&ge; 0.6)</option><option value="mid">Mid (0.3 &ndash; 0.6)</option><option value="low">Low (&lt; 0.3)</option><option value="none">No score data</option>
@@ -268,7 +274,11 @@
             <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
             <Table.Row class="cursor-pointer {tier === 'low' ? 'ctx-row-low' : stale ? 'ctx-row-stale' : ''}" onclick={() => (selectedId = c.id)}>
               <Table.Cell class="max-w-[380px]">
-                <span class="font-medium truncate max-w-[380px] block">{c.title}</span>
+                <span class="font-medium truncate max-w-[380px] block">
+                  {c.title}
+                  {#if c.isCore}<ShadBadge variant="outline" class="text-[9px] h-3.5 px-1 ml-1.5 align-middle border-amber-500/40 text-amber-400">CORE</ShadBadge>{/if}
+                  {#if c.source === "native"}<ShadBadge variant="outline" class="text-[9px] h-3.5 px-1 ml-1.5 align-middle border-blue-500/40 text-blue-400">NATIVE</ShadBadge>{/if}
+                </span>
                 {#if c.body}<div class="text-[11px] text-dim mt-0.5 truncate max-w-[400px]">{c.body.slice(0, 80).replace(/\n/g, " ")}</div>{/if}
                 {#if c.tags?.length}<div class="mt-0.5">{#each c.tags as t}<ShadBadge variant="outline" class="text-[10px] h-4 px-1.5 mr-1 mb-0.5">{t}</ShadBadge>{/each}</div>{/if}
               </Table.Cell>

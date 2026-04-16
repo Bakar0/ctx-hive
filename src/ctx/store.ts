@@ -10,7 +10,7 @@ import { syncEntryEmbedding } from "./vector-search.ts";
 // ── Types ──────────────────────────────────────────────────────────────
 
 export type Scope = "project" | "org" | "personal";
-export type EntrySource = "mined" | "manual" | "imported";
+export type EntrySource = "mined" | "manual" | "imported" | "native";
 
 export interface EntryMeta {
   id: string;
@@ -41,7 +41,7 @@ const HIVE_ROOT = join(homedir(), ".ctx-hive");
 export const SCOPES: Scope[] = ["project", "org", "personal"];
 
 export const ScopeSchema = z.enum(["project", "org", "personal"]);
-export const EntrySourceSchema = z.enum(["mined", "manual", "imported"]);
+export const EntrySourceSchema = z.enum(["mined", "manual", "imported", "native"]);
 export const TagsSchema = z.array(z.string());
 
 export function parseSource(raw: string): EntrySource {

@@ -99,6 +99,7 @@ interface InjectResult {
   tokens: number;
   score: number;
   excerpt: string;
+  source: string;
 }
 
 // ── Formatting ─────────────────────────────────────────────────────────
@@ -148,6 +149,7 @@ const DaemonSearchResultSchema = z.object({
     path: z.string(),
     score: z.number(),
     excerpt: z.string(),
+    source: z.string().optional().default("mined"),
   })),
 });
 
@@ -240,6 +242,14 @@ export async function handleInject(): Promise<void> {
 
     // Filter by minimum score threshold
     results = results.filter((r) => r.score >= MIN_SCORE_THRESHOLD);
+
+    // Dedup: skip native-sourced entries for the current project —
+    // Claude Code already loads those at conversation start
+    if (project !== undefined) {
+      results = results.filter(
+        (r) => !(r.source === "native" && r.project === project),
+      );
+    }
 
     if (results.length === 0) {
       console.log("{}");

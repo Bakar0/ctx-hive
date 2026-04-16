@@ -17,6 +17,7 @@ import type {
   VectorSearchSettings,
   BackfillStatus,
   SearchAnalytics,
+  NativeMemory,
 } from "./types";
 
 const BASE = "";
@@ -83,6 +84,10 @@ export function deleteMemory(id: string): Promise<{ ok: boolean }> {
 
 export function getDeletedMemories(): Promise<DeletedEntry[]> {
   return get("/api/memories/deleted");
+}
+
+export function getNativeMemories(): Promise<NativeMemory[]> {
+  return get("/api/native-memories");
 }
 
 export function restoreMemory(id: string): Promise<{ ok: boolean }> {

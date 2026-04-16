@@ -316,6 +316,7 @@ export function checkExistingMemories(
   return index.filter(
     (e) =>
       !e.isCore && // Exclude core memories — pipelines must not modify them
+      e.source !== "native" && // Exclude native memories — synced from Claude Code, read-only
       (e.project === projectName ||
       e.title.toLowerCase().includes(projectName.toLowerCase())),
   );

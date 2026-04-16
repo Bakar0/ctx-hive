@@ -20,6 +20,7 @@ import { wsHandlers, startMetricsBroadcast, stopMetricsBroadcast, broadcastJobEv
 import { loadTrackedRepos, findTrackedRepoFor } from "../repo/tracking.ts";
 import { pruneOldEvaluations } from "../ctx/signals.ts";
 import { pollAllRepos, ensureBranchWatches } from "./branch-watcher.ts";
+import { syncNativeMemories } from "../adapter/native-sync.ts";
 import dashboardHtmlContent from "../../dashboard/dist/index.html" with { type: "text" };
 
 // ── Constants ─────────────────────────────────────────────────────────
@@ -28,6 +29,7 @@ const PID_FILE = join(hiveRoot(), "daemon.pid");
 const PORT_FILE = join(hiveRoot(), "daemon.port");
 const POLL_INTERVAL_MS = 30_000;
 const BRANCH_POLL_INTERVAL_MS = 60_000;
+const NATIVE_SYNC_INTERVAL_MS = 120_000;
 const DEBOUNCE_MS = 100;
 const DASHBOARD_PORT = 3939;
 
@@ -291,6 +293,7 @@ function startHttpServer(port: number): void {
 let shuttingDown = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let branchPollTimer: ReturnType<typeof setInterval> | null = null;
+let nativeSyncTimer: ReturnType<typeof setInterval> | null = null;
 
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
@@ -312,6 +315,11 @@ async function shutdown(): Promise<void> {
   if (branchPollTimer) {
     clearInterval(branchPollTimer);
     branchPollTimer = null;
+  }
+
+  if (nativeSyncTimer) {
+    clearInterval(nativeSyncTimer);
+    nativeSyncTimer = null;
   }
 
   if (drainTimer) {
@@ -455,4 +463,26 @@ export async function serve(args: string[]): Promise<void> {
       log("error", `branch poll failed: ${errorMessage(err)}`);
     });
   }, BRANCH_POLL_INTERVAL_MS);
+
+  // Initial sync of Claude Code native memories
+  try {
+    const sync = await syncNativeMemories();
+    if (sync.added > 0 || sync.updated > 0 || sync.removed > 0 || sync.skipped > 0) {
+      log("info", `native sync: +${sync.added} ~${sync.updated} -${sync.removed}${sync.skipped > 0 ? ` (${sync.skipped} trivial)` : ""}`);
+    }
+  } catch (err) {
+    log("error", `initial native sync failed: ${errorMessage(err)}`);
+  }
+
+  // Periodic native memory sync
+  nativeSyncTimer = setInterval(() => {
+    debug("native sync sweep");
+    void syncNativeMemories().then((sync) => {
+      if (sync.added > 0 || sync.updated > 0 || sync.removed > 0 || sync.skipped > 0) {
+        log("info", `native sync: +${sync.added} ~${sync.updated} -${sync.removed}${sync.skipped > 0 ? ` (${sync.skipped} trivial)` : ""}`);
+      }
+    }).catch((err) => {
+      log("error", `native sync failed: ${errorMessage(err)}`);
+    });
+  }, NATIVE_SYNC_INTERVAL_MS);
 }

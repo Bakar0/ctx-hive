@@ -33,7 +33,7 @@ export interface NativeMemory {
  * e.g. "-Users-barakmor-Projects-zenity-outpost-related"
  *   → "/Users/barakmor/Projects/zenity-outpost-related"
  */
-export function decodePath(encoded: string): string {
+export function decodePath(encoded: string, existsFn: (p: string) => boolean = existsSync): string {
   const segments = encoded.split("-").filter(Boolean);
   if (segments.length === 0) return "/";
 
@@ -47,7 +47,7 @@ export function decodePath(encoded: string): string {
     for (let len = remaining.length; len >= 1; len--) {
       const candidate = join(current, remaining.slice(0, len).join("-"));
       try {
-        if (existsSync(candidate)) {
+        if (existsFn(candidate)) {
           current = candidate;
           remaining = remaining.slice(len);
           found = true;
@@ -71,8 +71,8 @@ export function decodePath(encoded: string): string {
  * Decode a Claude Code project directory name to a project name.
  * Uses filesystem checks to handle hyphens in directory names.
  */
-export function decodeProjectName(encoded: string): string {
-  return basename(decodePath(encoded));
+export function decodeProjectName(encoded: string, existsFn?: (p: string) => boolean): string {
+  return basename(decodePath(encoded, existsFn));
 }
 
 // ── Frontmatter parsing ────────────────────────────────────────────────
